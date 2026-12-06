@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform.tfstate.lock.info
+evidence/
+submission/
+.venv/
+.DS_Store

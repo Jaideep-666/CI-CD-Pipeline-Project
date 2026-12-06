@@ -1,0 +1,71 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-deploy-test:
+    name: Build, deploy and verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+
+      - name: Run application tests
+        run: |
+          mkdir -p evidence
+          python3 -m unittest discover -s tests -v 2>&1 | tee evidence/tests.log
+
+      - name: Build Docker image
+        run: |
+          docker build -t campus-status:local .
+          image_id=$(docker image inspect --format '{{.Id}}' campus-status:local)
+          echo "TF_VAR_image_id=$image_id" >> "$GITHUB_ENV"
+          echo "Built image: campus-status:local" | tee evidence/build.log
+          echo "Image ID: $image_id" | tee -a evidence/build.log
+
+      - name: Initialize and validate Terraform
+        run: |
+          terraform -chdir=terraform fmt -check
+          terraform -chdir=terraform init -input=false -no-color
+          terraform -chdir=terraform validate -no-color
+
+      - name: Deploy infrastructure with Terraform
+        run: |
+          terraform -chdir=terraform plan -input=false -no-color -out=deploy.tfplan
+          terraform -chdir=terraform apply -input=false -no-color deploy.tfplan | tee evidence/apply.log
+          terraform -chdir=terraform state list | tee evidence/resources.log
+          terraform -chdir=terraform output -no-color | tee evidence/outputs.log
+
+      - name: Verify deployed Docker application
+        run: bash scripts/verify.sh | tee evidence/runtime.log
+
+      - name: Generate individual submission report
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install reportlab==4.4.0
+          .venv/bin/python scripts/report.py
+
+      - name: Upload report and verification logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Canvas-Submission
+          path: |
+            submission/CI_CD_Project_Report.pdf
+            evidence/*.log
+          if-no-files-found: error
+          retention-days: 30
